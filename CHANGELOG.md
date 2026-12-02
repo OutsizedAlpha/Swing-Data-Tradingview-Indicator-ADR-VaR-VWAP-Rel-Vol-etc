@@ -1,5 +1,16 @@
 # Changelog
 
+## v6.7 — 2 December 2026 (intraday daily-table and RVOL repair)
+
+- Restored intraday cumulative RVOL and participation history by giving both identical lower-timeframe source requests the same **100,000-bar** allocation. The earlier two-bar request could truncate the nested daily engine's history.
+- Aligned current daily statistics, regular-session OHLCV and the daily engine on intraday charts. Developing daily overrides are consumed only by the last-bar table; completed-return risk samples remain unchanged.
+- Decoupled basic session metrics from historical-engine availability while retaining alignment and sample checks for history-dependent readings.
+- Corrected optional Per-block RVOL so its current block fraction is measured on one intraday-feed basis and scaled to the daily cumulative volume. Cumulative mode is unchanged by this additional correction.
+- Evaluated the daily up-volume sum on every bar to remove the existing compiler consistency warning without changing its formula.
+- Preserved all input names/defaults, 40 row controls, v6.6 styling, percentage-only VWAP distance, historical sample floors and the higher-period calculation engine.
+- Published one current source, `OutsizedAlpha_Swing_Data_v6_7_Intraday_Fix.pine`, with build `OUTSIZEDALPHA-SWING-DATA-v3.7`; retained the MPL-2.0 and upstream attribution header. The superseded v6.6 file remains in Git history.
+- Native validation: zero compiler errors/warnings; intraday checks on ONT, APP and GOOG; an actual 65-minute calculation context; daily/weekly/monthly regressions; and independent code review. The 65-minute test did not inspect rendered UI, and differing weekly feed snapshots limit volume-sensitive numerical comparisons. See [validation results](./docs/VALIDATION.md).
+
 ## v6.6 — 22 October 2026 (user-approved table restyle)
 
 - Restyled the Swing Data table to visually match OutsizedAlpha ADR Extension: **muted cobalt-blue header** (`#3F589D`), **opaque slate-grey body** (`#4E525C`), bold white text, and a thin light-grey outer frame.
@@ -52,4 +63,4 @@ Development before this GitHub repository took place in separate exchanges. Thes
 
 ## Planned improvements
 
-Native TradingView validation across 1D/intraday/higher timeframes; reproducible OHLCV/financial-data fixtures; efficiency profiling for large intrabar datasets; targeted corrections when supported by observed discrepancies.
+Broader native TradingView UI and cross-feed validation beyond the recorded v6.7 checks; reproducible OHLCV/financial-data fixtures; efficiency profiling for large intrabar datasets; targeted corrections when supported by observed discrepancies.

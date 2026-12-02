@@ -8,12 +8,12 @@
 // See ATTRIBUTION.md and LICENSE in the repository for provenance and terms.
 //@version=6
 indicator(title='OutsizedAlpha Swing Data — Audited', shorttitle='OA Swing Data', overlay=true, max_bars_back=3500, dynamic_requests=true)
-// Build: OUTSIZEDALPHA-SWING-DATA-v3.6 — ADR-matched table styling, no calculation changes.
+// Build: OUTSIZEDALPHA-SWING-DATA-v3.7 — intraday daily-snapshot and RVOL history fixes.
 // Based on user-tested v6.5: complete ES1/ES5, data engine and signals retained.
 // Keeps independently selectable 1% and 5% ES using prior completed returns.
 // The original working ES history-buffer fix is retained in all timeframes.
 // Custom is the default; individual row inputs are enabled only in Custom.
-// All v3.2 calculation-engine, scope and indentation fixes are retained unchanged.
+// Risk and cumulative-RVOL formulas/floors are retained; daily delivery, source budgets and live per-block feed reconciliation are corrected.
 // Based on jfsrev's original Swing Data indicator and further OutsizedAlpha
 // modifications. Projected Volume credits Bob-Lablaw in the source history.
 // Public reuse must preserve applicable upstream attribution and licensing.
@@ -32,7 +32,7 @@ indicator(title='OutsizedAlpha Swing Data — Audited', shorttitle='OA Swing Dat
 // Current VWAP remains EXACTLY a percent price/VWAP deviation, never ADR/ATR.
 // A given daily 21/63-floor still applies to its respective metrics; 126 prior
 // completed daily returns minimum for VaR. FY shares aren't PIT ownership data.
-// Native TradingView compilation/live feed behaviour still needs user testing.
+// Current table snapshots are live/developing values; they are not historical backtest signals.
 // Select Custom to control each metric with its tick box. Compact and Full Research
 // are fixed presets: their row tick boxes are deliberately disabled, not ignored silently.
 tablePreset = input.string('Custom', title='Table Preset', options=['Custom','Compact','Full Research'], group='Table', tooltip='Custom (default): every Display tick box directly controls its own row. Compact: fixed 15-row view. Full Research: all 40 metric rows. The Display tick boxes are disabled in the two fixed presets; switch back to Custom to edit your selection. Previously saved Custom selections are not changed by using a preset.')
@@ -600,7 +600,8 @@ f_iChartDaily() =>
     float dUpVol = close > close[1] ? volume : 0
     float dDnVol = close < close[1] ? volume : 0
     float dDownVolume = math.sum(dDnVol, 50)
-    float dUpDnRatio = dDownVolume > 0 ? math.sum(dUpVol, 50) / dDownVolume : na
+    float dUpVolume = math.sum(dUpVol, 50)
+    float dUpDnRatio = dDownVolume > 0 ? dUpVolume / dDownVolume : na
     // RS score: same weights and IPO-safe horizons, counted in daily bars.
     float dSpx = request.security('SP:SPX', 'D', close)
     int d63 = bar_index < 63 ? bar_index : 63
@@ -614,7 +615,11 @@ f_iChartDaily() =>
     float dSeed = request.seed('seed_fred6725_rs_rating', 'RSRATING', close)
     float dRsRating = f_rsCalibrated(dRsScore, dSeed)
     [dArp, dArpComparable, dAtr, 100 * (dAtr / close), 100 * (close - low) / dAtr, low, dVaR, dVaR5, dES1, dES5, dStd, dStress, dVarCount, dVarReady, volume, dVolumeMA, dDollarVolumeMA, time, time_close, close, dUpDnRatio, dRsScore, dRsRating]
-[iArp, iArpComparable, iAtr, iAtrp, iLodDist, iLodPrice, iVaR, iVaR5, iES1, iES5, iVarStd, iVarStress, iVarCount, iVarReady, iDayVolume, iDayVolumeMA, iDayDollarVolumeMA, iDayStart, iDayEnd, iDayClose, iUpDnVolRatio, iRsScore, iRsRating] = request.security(s, '1D', f_iChartDaily(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true, calc_bars_count=tfIntraday ? 100000 : 2)
+// Latest-table snapshots deliberately request the CURRENT daily source bar on intraday charts.
+// With lookahead_off, a historical/delayed last chart bar can receive yesterday until today's close.
+// Consume these unshifted values only for the final table; never plot/backtest their historical series.
+// The requested daily calculations still use prior COMPLETED daily returns for VaR/ES.
+[iArp, iArpComparable, iAtr, iAtrp, iLodDist, iLodPrice, iVaR, iVaR5, iES1, iES5, iVarStd, iVarStress, iVarCount, iVarReady, iDayVolume, iDayVolumeMA, iDayDollarVolumeMA, iDayStart, iDayEnd, iDayClose, iUpDnVolRatio, iRsScore, iRsRating] = request.security(s, '1D', f_iChartDaily(), gaps=barmerge.gaps_off, lookahead=tfIntraday ? barmerge.lookahead_on : barmerge.lookahead_off, ignore_invalid_symbol=true, calc_bars_count=tfIntraday ? 100000 : 2)
 // VaR Calculation
 // Historical one-day empirical VaR. The selected lookback is a MAXIMUM, not a hard maturity gate.
 // Publish only when at least 126 daily returns exist; otherwise show '-'.
@@ -640,8 +645,8 @@ float ES5 = varSampleReady ? ES5Calculated : na
 float std_dev_returns = varSampleReady ? std_dev_returns_raw : na
 // Optional custom severity heuristic, NOT a second VaR confidence level.
 float VaR_plus_3sigma = varSampleReady ? VaR - (3.0 * std_dev_returns) : na
-// Below 1D, every daily-bar statistic above takes the 1D-chart value requested above.
-if tfIntraday
+// Only the last-bar table consumes the developing daily statistics below 1D.
+if tfIntraday and barstate.islast
     arp := iArp
     arpComparable := iArpComparable
     atr := iAtr
@@ -689,7 +694,8 @@ rvat_block_min = switch rvat_block
 // Use a regular-session ticker so pre-market/post-market prints do not distort
 // the same-time comparison for equities.
 regularTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-[rvatDailyOpen, rvatDailyHigh, rvatDailyLow, rvatDailyClose, rvatDailyVolume, rvatDailyStart, rvatDailyEnd, rvatPreviousClose] = request.security(regularTicker, 'D', [open, high, low, close, volume, time, time_close, close[1]], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+// Same latest daily snapshot as the intraday engine; the 1D/higher mapping is unchanged.
+[rvatDailyOpen, rvatDailyHigh, rvatDailyLow, rvatDailyClose, rvatDailyVolume, rvatDailyStart, rvatDailyEnd, rvatPreviousClose] = request.security(regularTicker, 'D', [open, high, low, close, volume, time, time_close, close[1]], gaps=barmerge.gaps_off, lookahead=tfIntraday ? barmerge.lookahead_on : barmerge.lookahead_off, ignore_invalid_symbol=true)
 // Only the current session's cumulative VWAP snapshot is needed. Request a separate,
 // short 1-minute history, rather than coupling price accuracy to RVOL's sampling setting.
 // lookahead_off selects the latest intrabar result; all accumulation happens in the source.
@@ -697,7 +703,10 @@ regularTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 // 100,000 intrabars is a per-request budget on many plans, covering roughly 252 standard
 // 390-minute US equity sessions at 1-minute resolution. Longer-session markets may return fewer
 // than 252 comparable sessions at 1 minute; the table reports the actual usable sample size.
-[rvatIntraVols, rvatIntraStarts, rvatIntraEnds, rvatIntraPV, rvatIntraHighs, rvatIntraLows, rvatIntraNativeVolume, rvatIntraNativeReady] = request.security_lower_tf(regularTicker, rvat_intratf, [volume, time, time_close, hlc3 * volume, high, low, f_nativeSessionVolume(), f_nativeSessionReady()], ignore_invalid_symbol=true, ignore_invalid_timeframe=true, calc_bars_count=tfIntraday ? 2 : 100000)
+// Identical lower-timeframe requests can share their source allocation. A two-bar
+// allocation here truncated the nested daily engine to two intrabars as well, leaving
+// ZERO historical same-time sessions. Keep both copies at the same full source budget.
+[rvatIntraVols, rvatIntraStarts, rvatIntraEnds, rvatIntraPV, rvatIntraHighs, rvatIntraLows, rvatIntraNativeVolume, rvatIntraNativeReady] = request.security_lower_tf(regularTicker, rvat_intratf, [volume, time, time_close, hlc3 * volume, high, low, f_nativeSessionVolume(), f_nativeSessionReady()], ignore_invalid_symbol=true, ignore_invalid_timeframe=true, calc_bars_count=100000)
 // TradingView exposes historical float shares as an annual financial series.
 // The live syminfo value is preferred for today's denominator; prior sessions
 // use the annual series as the native point-in-time history available in Pine.
@@ -762,7 +771,7 @@ type IntradayDailyEngine
 // daily session, exactly as on the 1D chart. The 1D engine below is not altered; this copy of
 // its logic only feeds intraday charts. 21 and 63 are the unchanged 1D publication floors.
 f_iDailyEngine() =>
-    [eVols, eStarts, eEnds, ePVs, eHighs, eLows, eNativeVolume, eNativeReady] = request.security_lower_tf(regularTicker, rvat_intratf, [volume, time, time_close, hlc3 * volume, high, low, f_nativeSessionVolume(), f_nativeSessionReady()], ignore_invalid_symbol=true, ignore_invalid_timeframe=true, calc_bars_count=tfIntraday ? 100000 : 2)
+    [eVols, eStarts, eEnds, ePVs, eHighs, eLows, eNativeVolume, eNativeReady] = request.security_lower_tf(regularTicker, rvat_intratf, [volume, time, time_close, hlc3 * volume, high, low, f_nativeSessionVolume(), f_nativeSessionReady()], ignore_invalid_symbol=true, ignore_invalid_timeframe=true, calc_bars_count=100000)
     float eFloatFY = request.financial(s, 'FLOAT_SHARES_OUTSTANDING', 'FY', gaps=barmerge.gaps_off, ignore_invalid_symbol=true)
     float eFloatLive = syminfo.shares_outstanding_float
     float eFSO = na(eFloatLive) or eFloatLive <= 0 ? eFloatFY : eFloatLive
@@ -842,12 +851,12 @@ f_iDailyEngine() =>
             int currentBlockStart = sessionStart + blockStartElapsed
             int currentDataStatus = f_sessionDataStatus(eVols, eStarts, eEnds, eNativeVolume, eNativeReady, sessionStart, sessionEnd)
             float volumeBeforeBlock = currentBlockStart == sessionStart ? 0.0 : currentDataStatus == 0 ? nz(f_windowSum(eVols, eStarts, eEnds, sessionStart, currentBlockStart), 0.0) : na
-            if sessionComplete
-                float currentRawFull = f_windowSum(eVols, eStarts, eEnds, sessionStart, sessionEnd)
-                float scaledBeforeBlock = currentBlockStart == sessionStart ? 0.0 : not na(volumeBeforeBlock) and not na(currentRawFull) and currentRawFull > 0 ? volume * math.min(math.max(volumeBeforeBlock / currentRawFull, 0.0), 1.0) : na
-                today := not na(scaledBeforeBlock) ? math.max(volume - scaledBeforeBlock, 0.0) : na
-            else
-                today := not na(volumeBeforeBlock) ? math.max(volume - volumeBeforeBlock, 0.0) : na
+            // Reconcile the CURRENT block on one intraday-feed basis before scaling.
+            // Daily-feed total minus an unscaled intraday prefix assigns all feed differences
+            // to the latest block and can manufacture an enormous RVOL reading.
+            float currentRawTotal = currentDataStatus == 0 ? array.sum(eVols) : na
+            float currentRawBlock = not na(currentRawTotal) and not na(volumeBeforeBlock) ? math.max(currentRawTotal - volumeBeforeBlock, 0.0) : na
+            today := currentBlockStart == sessionStart ? volume : not na(currentRawTotal) and currentRawTotal > 0 and not na(currentRawBlock) ? volume * math.min(currentRawBlock / currentRawTotal, 1.0) : na
         if not na(eFSO) and eFSO > 0
             intensity := 100.0 * volume / eFSO
         float rvatSum = 0.0
@@ -994,7 +1003,8 @@ f_iDailyEngine() =>
         projShareFraction := projShareCount >= 21 ? projShareFractionSum / projShareCount : na
         projDollarFraction := projDollarCount >= 21 ? projDollarFractionSum / projDollarCount : na
     IntradayDailyEngine.new(sessionStart = sessionStart, cutoff = cutoff, elapsedMs = elapsedMs, firstThirtyVolume = firstThirtyVolume, today = today, intensity = intensity, rvatAverage = rvatAvg, rvatFullDayAvg = rvatFullAvg, rvatCompletion = rvatCompletion, projectionShareCompletion = projShareFraction, projectionDollarCompletion = projDollarFraction, projectionSharesN = projShareCount, projectionDollarN = projDollarCount, reportedPctile = reportedPctile, volumePctile = volumePctile, adrProgressAvg = adrProgressAvg, rvatCount = rvatCount, reportedCount = reportedCount, volumeCount = volumeCount, adrCount = adrCount, scanned = scanned, badDaily = badDaily, shortSessions = shortSessions, noIntrabars = noIntrabars, sourceBoundary = sourceBoundary, malformed = malformed, mismatch = mismatch, missingFloat = missingFloat, noRange = noRange, sparseAccepted = sparseAccepted, zeroWindows = zeroWindows, rvatOldest = rvatOldest, rvatNewest = rvatNewest, rvatOldestBack = rvatOldestBack, reportedOldest = reportedOldest, reportedNewest = reportedNewest, reportedOldestBack = reportedOldestBack, volumeOldest = volumeOldest, volumeNewest = volumeNewest, volumeOldestBack = volumeOldestBack, adrOldest = adrOldest, adrNewest = adrNewest, adrOldestBack = adrOldestBack)
-IntradayDailyEngine iEngine = request.security(regularTicker, '1D', f_iDailyEngine(), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true, calc_bars_count=tfIntraday ? 100000 : 2)
+// Table-only current daily object: use the same merge policy as daily OHLCV above.
+IntradayDailyEngine iEngine = request.security(regularTicker, '1D', f_iDailyEngine(), gaps=barmerge.gaps_off, lookahead=tfIntraday ? barmerge.lookahead_on : barmerge.lookahead_off, ignore_invalid_symbol=true, calc_bars_count=tfIntraday ? 100000 : 2)
 // The mirror is used only when it describes the same regular session as the daily feed.
 bool iEngineAligned = false
 if tfIntraday and not na(iEngine)
@@ -1109,12 +1119,11 @@ if barstate.islast and rvatSessionUsable and rvatElapsedMs > 0
         int currentBlockStart = currentSessionStart + rvatBlockStartElapsed
         int currentDataStatus = f_sessionDataStatus(rvatIntraVols, rvatIntraStarts, rvatIntraEnds, rvatIntraNativeVolume, rvatIntraNativeReady, currentSessionStart, currentSessionEnd)
         float volumeBeforeBlock = currentBlockStart == currentSessionStart ? 0.0 : currentDataStatus == 0 ? nz(f_windowSum(rvatIntraVols, rvatIntraStarts, rvatIntraEnds, currentSessionStart, currentBlockStart), 0.0) : na
-        if rvatSessionComplete
-            float currentRawFull = f_windowSum(rvatIntraVols, rvatIntraStarts, rvatIntraEnds, currentSessionStart, currentSessionEnd)
-            float scaledBeforeBlock = currentBlockStart == currentSessionStart ? 0.0 : not na(volumeBeforeBlock) and not na(currentRawFull) and currentRawFull > 0 ? rvatDailyVolume * math.min(math.max(volumeBeforeBlock / currentRawFull, 0.0), 1.0) : na
-            rvatToday := not na(scaledBeforeBlock) ? math.max(rvatDailyVolume - scaledBeforeBlock, 0.0) : na
-        else
-            rvatToday := not na(volumeBeforeBlock) ? math.max(rvatDailyVolume - volumeBeforeBlock, 0.0) : na
+        // Match the intraday mirror: scale the observed block fraction, not a mixed-feed residual.
+        // At the close this is algebraically the same proportional reconciliation as before.
+        float currentRawTotal = currentDataStatus == 0 ? array.sum(rvatIntraVols) : na
+        float currentRawBlock = not na(currentRawTotal) and not na(volumeBeforeBlock) ? math.max(currentRawTotal - volumeBeforeBlock, 0.0) : na
+        rvatToday := currentBlockStart == currentSessionStart ? rvatDailyVolume : not na(currentRawTotal) and currentRawTotal > 0 and not na(currentRawBlock) ? rvatDailyVolume * math.min(currentRawBlock / currentRawTotal, 1.0) : na
     if not na(FSO) and FSO > 0
         participationIntensity := 100.0 * rvatDailyVolume / FSO
     // Never assign a daily/intraday volume discrepancy to the latest price. That pulls
@@ -1318,18 +1327,20 @@ if barstate.islast and tfIntraday
     advancedDailyReady := currentSessionBoundsValid and not na(rvatDailyVolume)
     rvatSessionActive := advancedDailyReady and timenow >= currentSessionStart and timenow < currentSessionEnd
     rvatSessionComplete := advancedDailyReady and timenow >= currentSessionEnd
-    // Fail closed unless the requested 1D engine is on the same session as the daily feed.
-    rvatSessionUsable := (rvatSessionActive or rvatSessionComplete) and iEngineAligned
+    // Basic session metrics need valid current OHLCV, not a historical RVOL sample.
+    // Historical engine values are checked independently below.
+    rvatSessionUsable := rvatSessionActive or rvatSessionComplete
     if rvatSessionUsable
         rvatSessionMs := currentSessionEnd - currentSessionStart
-        rvatCutoff := iEngine.cutoff
-        rvatElapsedMs := iEngine.elapsedMs
+        rvatCutoff := rvatSessionActive ? math.min(math.max(timenow, currentSessionStart + 1), currentSessionEnd - 1) : currentSessionEnd
+        rvatElapsedMs := math.max(rvatCutoff - currentSessionStart, 0)
         rvatElapsedMinutes := float(rvatElapsedMs) / 60000.0
         rvatSessionProgress := rvatSessionMs > 0 ? float(rvatElapsedMs) / float(rvatSessionMs) : na
-        relVolExceeded50InFirst30Min := not na(iEngine.firstThirtyVolume) and not na(iDayVolumeMA) and iDayVolumeMA > 0 and 100.0 * iEngine.firstThirtyVolume / iDayVolumeMA > 50.0
+        if iEngineAligned
+            relVolExceeded50InFirst30Min := not na(iEngine.firstThirtyVolume) and not na(iDayVolumeMA) and iDayVolumeMA > 0 and 100.0 * iEngine.firstThirtyVolume / iDayVolumeMA > 50.0
     if rvatSessionUsable and rvatElapsedMs > 0
-        rvatToday := iEngine.today
-        participationIntensity := iEngine.intensity
+        rvatToday := rvat_mode == 'Cumulative from open' ? rvatDailyVolume : iEngineAligned ? iEngine.today : na
+        participationIntensity := not na(FSO) and FSO > 0 ? 100.0 * rvatDailyVolume / FSO : na
         bool vwapSessionMatches = not na(vwapNativeSession) and vwapNativeSession == currentSessionStart and not na(vwapNativeBarStart) and not na(vwapNativeBarEnd) and vwapNativeBarStart >= currentSessionStart and vwapNativeBarStart < rvatCutoff and vwapNativeBarEnd > vwapNativeBarStart and vwapNativeBarEnd <= currentSessionEnd
         bool vwapSourceUsable = vwapSessionMatches and vwapNativeReady and not na(vwapNativeValue) and vwapNativeValue > 0 and not na(vwapNativeVolume) and vwapNativeVolume > 0
         sessionVWAP := vwapSourceUsable ? vwapNativeValue : na
@@ -1341,52 +1352,54 @@ if barstate.islast and tfIntraday
         distanceFromVWAP := not na(sessionVWAP) and sessionVWAP > 0 ? 100.0 * (rvatDailyClose / sessionVWAP - 1.0) : na
         float priceImpactReturn = price_impact_basis == 'Open to current' ? (rvatDailyOpen > 0 ? 100.0 * (rvatDailyClose / rvatDailyOpen - 1.0) : na) : (rvatPreviousClose > 0 ? 100.0 * (rvatDailyClose / rvatPreviousClose - 1.0) : na)
         priceImpactPerTurnover := not na(participationIntensity) and participationIntensity > 0 ? priceImpactReturn / participationIntensity : na
-        rvatAverage := iEngine.rvatAverage
-        rvatHistoricalFullDayAvg := iEngine.rvatFullDayAvg
-        rvatHistoricalCompletion := iEngine.rvatCompletion
-        projectionShareCompletion := iEngine.projectionShareCompletion
-        projectionDollarCompletion := iEngine.projectionDollarCompletion
-        projectionShareN := iEngine.projectionSharesN
-        projectionDollarN := iEngine.projectionDollarN
-        rvatRatio := not na(rvatToday) and not na(rvatAverage) and rvatAverage > 0 ? rvatToday / rvatAverage : na
-        rvatValue := rvat_output == 'Difference (+/- %)' ? (not na(rvatRatio) ? 100.0 * (rvatRatio - 1.0) : na) : rvat_output == 'Index (100 = average)' ? (not na(rvatRatio) ? 100.0 * rvatRatio : na) : rvatRatio
-        participationReportedCount := iEngine.reportedCount
-        participationReportedPctile := iEngine.reportedPctile
-        participationVolumeCount := iEngine.volumeCount
-        participationVolumePctile := iEngine.volumePctile
-        bool autoSelectVolume = participation_basis == 'Auto (historical float; volume fallback)' and participationReportedCount < participation_len and participationVolumeCount > participationReportedCount and participationVolumeCount >= participationRequiredSamples
-        participationUsesVolumeProxy := participation_basis == 'Same-time volume only' or autoSelectVolume
-        participationPctile := participationUsesVolumeProxy ? participationVolumePctile : participationReportedPctile
-        adrRangeProgressAvg := iEngine.adrProgressAvg
-        float adrOpenToCurrent = rvatDailyOpen > 0 ? 100.0 * (rvatDailyClose / rvatDailyOpen - 1.0) : na
-        float expectedAdrToTime = not na(adrRangeProgressAvg) and adrRangeProgressAvg > 0 and arp > 0 ? arp * adrRangeProgressAvg : na
-        adrPaceAtTime := not na(adrOpenToCurrent) and not na(expectedAdrToTime) and expectedAdrToTime > 0 ? adrOpenToCurrent / expectedAdrToTime : na
-        rvatSampleCount := iEngine.rvatCount
-        participationSampleCount := participationUsesVolumeProxy ? participationVolumeCount : participationReportedCount
-        adrPaceSampleCount := iEngine.adrCount
-        historyScanned := iEngine.scanned
-        historyBadDaily := iEngine.badDaily
-        historyShortSessions := iEngine.shortSessions
-        historyNoIntrabars := iEngine.noIntrabars
-        historySourceBoundary := iEngine.sourceBoundary
-        historyMalformed := iEngine.malformed
-        historyCumulativeMismatch := iEngine.mismatch
-        historyMissingFloat := iEngine.missingFloat
-        historyNoRange := iEngine.noRange
-        historySparseAccepted := iEngine.sparseAccepted
-        historyZeroWindows := iEngine.zeroWindows
-        rvatOldestStart := iEngine.rvatOldest
-        rvatNewestStart := iEngine.rvatNewest
-        rvatOldestOffset := iEngine.rvatOldestBack
-        participationOldestStart := iEngine.reportedOldest
-        participationNewestStart := iEngine.reportedNewest
-        participationOldestOffset := iEngine.reportedOldestBack
-        participationVolumeOldestStart := iEngine.volumeOldest
-        participationVolumeNewestStart := iEngine.volumeNewest
-        participationVolumeOldestOffset := iEngine.volumeOldestBack
-        adrOldestStart := iEngine.adrOldest
-        adrNewestStart := iEngine.adrNewest
-        adrOldestOffset := iEngine.adrOldestBack
+        // Only history-dependent rows require an aligned same-time engine snapshot.
+        if iEngineAligned
+            rvatAverage := iEngine.rvatAverage
+            rvatHistoricalFullDayAvg := iEngine.rvatFullDayAvg
+            rvatHistoricalCompletion := iEngine.rvatCompletion
+            projectionShareCompletion := iEngine.projectionShareCompletion
+            projectionDollarCompletion := iEngine.projectionDollarCompletion
+            projectionShareN := iEngine.projectionSharesN
+            projectionDollarN := iEngine.projectionDollarN
+            rvatRatio := not na(rvatToday) and not na(rvatAverage) and rvatAverage > 0 ? rvatToday / rvatAverage : na
+            rvatValue := rvat_output == 'Difference (+/- %)' ? (not na(rvatRatio) ? 100.0 * (rvatRatio - 1.0) : na) : rvat_output == 'Index (100 = average)' ? (not na(rvatRatio) ? 100.0 * rvatRatio : na) : rvatRatio
+            participationReportedCount := iEngine.reportedCount
+            participationReportedPctile := iEngine.reportedPctile
+            participationVolumeCount := iEngine.volumeCount
+            participationVolumePctile := iEngine.volumePctile
+            bool autoSelectVolume = participation_basis == 'Auto (historical float; volume fallback)' and participationReportedCount < participation_len and participationVolumeCount > participationReportedCount and participationVolumeCount >= participationRequiredSamples
+            participationUsesVolumeProxy := participation_basis == 'Same-time volume only' or autoSelectVolume
+            participationPctile := participationUsesVolumeProxy ? participationVolumePctile : participationReportedPctile
+            adrRangeProgressAvg := iEngine.adrProgressAvg
+            float adrOpenToCurrent = rvatDailyOpen > 0 ? 100.0 * (rvatDailyClose / rvatDailyOpen - 1.0) : na
+            float expectedAdrToTime = not na(adrRangeProgressAvg) and adrRangeProgressAvg > 0 and arp > 0 ? arp * adrRangeProgressAvg : na
+            adrPaceAtTime := not na(adrOpenToCurrent) and not na(expectedAdrToTime) and expectedAdrToTime > 0 ? adrOpenToCurrent / expectedAdrToTime : na
+            rvatSampleCount := iEngine.rvatCount
+            participationSampleCount := participationUsesVolumeProxy ? participationVolumeCount : participationReportedCount
+            adrPaceSampleCount := iEngine.adrCount
+            historyScanned := iEngine.scanned
+            historyBadDaily := iEngine.badDaily
+            historyShortSessions := iEngine.shortSessions
+            historyNoIntrabars := iEngine.noIntrabars
+            historySourceBoundary := iEngine.sourceBoundary
+            historyMalformed := iEngine.malformed
+            historyCumulativeMismatch := iEngine.mismatch
+            historyMissingFloat := iEngine.missingFloat
+            historyNoRange := iEngine.noRange
+            historySparseAccepted := iEngine.sparseAccepted
+            historyZeroWindows := iEngine.zeroWindows
+            rvatOldestStart := iEngine.rvatOldest
+            rvatNewestStart := iEngine.rvatNewest
+            rvatOldestOffset := iEngine.rvatOldestBack
+            participationOldestStart := iEngine.reportedOldest
+            participationNewestStart := iEngine.reportedNewest
+            participationOldestOffset := iEngine.reportedOldestBack
+            participationVolumeOldestStart := iEngine.volumeOldest
+            participationVolumeNewestStart := iEngine.volumeNewest
+            participationVolumeOldestOffset := iEngine.volumeOldestBack
+            adrOldestStart := iEngine.adrOldest
+            adrNewestStart := iEngine.adrNewest
+            adrOldestOffset := iEngine.adrOldestBack
 // ============================================================================
 // MULTI-SESSION ENGINE: 2D+, W, M and their TradingView-supported multiples.
 // The original 1D engine above is left in place. This branch only runs on >1D.
@@ -1700,27 +1713,28 @@ string participationVolumeSpanText = not na(participationVolumeOldestStart) ? st
 string participationDisplayedSpanText = participationUsesVolumeProxy ? participationVolumeSpanText : participationSpanText
 string participationRowLabel = participationUsesVolumeProxy ? 'Volume Pctl (' + str.tostring(participation_len) + ') [proxy]' : 'Part. Pctl (' + str.tostring(participation_len) + ') [FY est.]'
 string adrSpanText = not na(adrOldestStart) ? str.format_time(adrOldestStart, 'yyyy-MM-dd', syminfo.timezone) + ' to ' + str.format_time(adrNewestStart, 'yyyy-MM-dd', syminfo.timezone) + '; oldest observation ' + str.tostring(adrOldestOffset) + ' daily bars back' : 'no valid observations'
-string commonDataStatus = not (tfOneDay or tfIntraday) ? 'Advanced same-time metrics require a 1D chart.' : not advancedDailyReady ? 'Regular-session daily volume or session bounds unavailable.' : tfIntraday and (rvatSessionActive or rvatSessionComplete) and not iEngineAligned ? 'Requested 1D context is not aligned with the current daily session; no reading is published.' : not rvatSessionUsable or rvatElapsedMs <= 0 ? 'No usable regular-session time has elapsed.' : ''
-string rvatDataStatus = commonDataStatus != '' ? commonDataStatus : not rvatResolutionCompatible ? 'Sampling resolution exceeds the per-block size.' : na(rvatToday) ? 'Current block prefix is unavailable or failed validation.' : rvatSampleCount < rvatRequiredSamples ? 'Fewer than 21 valid historical sessions; no reading is published.' : na(rvatAverage) ? 'Historical same-time average is unavailable or failed validation.' : rvatAverage == 0 ? 'Historical same-time mean is zero; a finite RVOL ratio is undefined.' : rvatSampleCount < rvat_len ? 'Adaptive partial sample; using all available valid sessions up to the selected maximum.' : 'Selected maximum sample is complete.'
-string participationDataStatus = commonDataStatus
-if commonDataStatus == ''
+string commonDataStatus = not (tfOneDay or tfIntraday) ? 'Advanced same-time metrics require a daily or intraday chart.' : not advancedDailyReady ? 'Regular-session daily volume or session bounds unavailable.' : not rvatSessionUsable or rvatElapsedMs <= 0 ? 'No usable regular-session time has elapsed.' : ''
+string sameTimeDataStatus = commonDataStatus != '' ? commonDataStatus : tfIntraday and not iEngineAligned ? 'The historical daily snapshot is not aligned with the current session. Basic session readings remain independent.' : ''
+string rvatDataStatus = sameTimeDataStatus != '' ? sameTimeDataStatus : not rvatResolutionCompatible ? 'Sampling resolution exceeds the per-block size.' : na(rvatToday) ? 'Current block prefix is unavailable or failed validation.' : rvatSampleCount < rvatRequiredSamples ? 'Fewer than 21 valid historical sessions; no reading is published.' : na(rvatAverage) ? 'Historical same-time average is unavailable or failed validation.' : rvatAverage == 0 ? 'Historical same-time mean is zero; a finite RVOL ratio is undefined.' : rvatSampleCount < rvat_len ? 'Adaptive partial sample; using all available valid sessions up to the selected maximum.' : 'Selected maximum sample is complete.'
+string participationDataStatus = sameTimeDataStatus
+if sameTimeDataStatus == ''
     if participationUsesVolumeProxy
         participationDataStatus := participationSampleCount < participationRequiredSamples ? 'Fewer than 63 valid same-time volumes; no percentile is published.' : participationSampleCount < participation_len ? 'Adaptive partial VOLUME-PROXY sample; using all available valid observations up to the selected maximum.' : participation_basis == 'Same-time volume only' ? 'Selected maximum same-time VOLUME sample; volume-only mode selected.' : 'Selected maximum VOLUME-PROXY sample selected because reported-float history is incomplete.'
     else
         participationDataStatus := na(participationIntensity) ? 'Current float is unavailable; reported-float turnover cannot be ranked.' : participationSampleCount < participationRequiredSamples ? 'Fewer than 63 valid reported-float observations; no percentile is published.' : participationSampleCount < participation_len ? 'Adaptive partial reported-float sample; missing float is not backfilled.' : 'Selected maximum reported-float sample; original turnover percentile is used.'
-string adrDataStatus = commonDataStatus != '' ? commonDataStatus : adrPaceSampleCount < adrRequiredSamples ? 'Fewer than 21 valid range-development observations; no reading is published.' : adrPaceSampleCount < adr_pace_len ? 'Adaptive partial sample; using all available valid observations up to the selected maximum.' : 'Selected maximum sample is complete.'
+string adrDataStatus = sameTimeDataStatus != '' ? sameTimeDataStatus : adrPaceSampleCount < adrRequiredSamples ? 'Fewer than 21 valid range-development observations; no reading is published.' : adrPaceSampleCount < adr_pace_len ? 'Adaptive partial sample; using all available valid observations up to the selected maximum.' : 'Selected maximum sample is complete.'
 rvatTooltip = 'Status: ' + rvatDataStatus + '\nCurrent selected-window volume: ' + f_compactNumber(rvatToday) + '. Historical same-time average: ' + f_compactNumber(rvatAverage) + '. Matched-sample full-day average: ' + f_compactNumber(rvatHistoricalFullDayAvg) + '. ' + completionDescription + ': ' + completionText + '. RVOL ratio: ' + (na(rvatRatio) ? '-' : str.tostring(rvatRatio, '0.00') + 'x') + '. Window: ' + sameTimeWindowText + '.\nUsable sessions: ' + str.tostring(rvatSampleCount) + '/' + str.tostring(rvat_len) + ' max (minimum ' + str.tostring(rvatRequiredSamples) + '). Sample: ' + rvatSpanText + '.\n' + historyDiagnostics + '\nHistorical intraday completion fractions are rescaled to that session’s daily volume, as in the attached version; this is an estimate, not an exact transaction-time reconstruction. Sampling: ' + rvat_intratf + ' min; request limit 100,000 intrabars.'
 string participationMethodText = participationUsesVolumeProxy ? 'Displayed basis: cumulative regular-session VOLUME percentile [proxy], at the identical elapsed session time. This is a separate measure, NOT a reconstructed historical-float turnover percentile.' : 'Displayed basis: CURRENT volume / latest float ranked against historical same-time volume / reported FY float. The historical annual series is NOT publication-time-aligned, so this is an approximate live-monitoring metric, NOT a point-in-time historical backtest signal.'
 string participationReportedAuditText = participationCollectReported ? 'Reported-FY-float sample: ' + str.tostring(participationReportedCount) + '/' + str.tostring(participation_len) + '; percentile ' + (na(participationReportedPctile) ? '-' : str.tostring(participationReportedPctile, '0.0') + 'th') + '. Sample: ' + participationSpanText + '.' : 'Reported-FY-float ranking is not collected in volume-only mode.'
 string participationVolumeAuditText = participationCollectVolume ? 'Separate same-time volume sample: ' + str.tostring(participationVolumeCount) + '/' + str.tostring(participation_len) + '; percentile ' + (na(participationVolumePctile) ? '-' : str.tostring(participationVolumePctile, '0.0') + 'th') + '. Sample: ' + participationVolumeSpanText + '.' : 'Volume fallback is disabled in reported-historical-float-only mode.'
-participationTooltip = 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2 (preserved 1D path)\nStatus: ' + participationDataStatus + '\n' + participationMethodText + '\nSetting: ' + participation_basis + '. Current actual float turnover: ' + (na(participationIntensity) ? '-' : str.tostring(participationIntensity, '0.00') + '%') + '. Window: ' + sameTimeWindowText + '.\nDisplayed sample: ' + str.tostring(participationSampleCount) + '/' + str.tostring(participation_len) + ' max (minimum ' + str.tostring(participationRequiredSamples) + '). Sample: ' + participationDisplayedSpanText + '.\n' + participationReportedAuditText + '\n' + participationVolumeAuditText + '\n' + historyDiagnostics + '\nReported float is annual and forward-filled, not a verified daily ownership record or publication-time history. No current-float backfill and no mixed float bases. The volume proxy uses the provider volume series and does not normalise historical changes in free float or shares outstanding. Current Float Turnover, RVOL, ADR and VWAP calculations are unchanged.'
+participationTooltip = 'Build: OA-SWING-DATA-v3.7-2026-12-02 (preserved 1D path)\nStatus: ' + participationDataStatus + '\n' + participationMethodText + '\nSetting: ' + participation_basis + '. Current actual float turnover: ' + (na(participationIntensity) ? '-' : str.tostring(participationIntensity, '0.00') + '%') + '. Window: ' + sameTimeWindowText + '.\nDisplayed sample: ' + str.tostring(participationSampleCount) + '/' + str.tostring(participation_len) + ' max (minimum ' + str.tostring(participationRequiredSamples) + '). Sample: ' + participationDisplayedSpanText + '.\n' + participationReportedAuditText + '\n' + participationVolumeAuditText + '\n' + historyDiagnostics + '\nReported float is annual and forward-filled, not a verified daily ownership record or publication-time history. No current-float backfill and no mixed float bases. The volume proxy uses the provider volume series and does not normalise historical changes in free float or shares outstanding. Risk and cumulative-volume definitions are retained; daily snapshots, RVOL history allocation and per-block feed reconciliation are corrected.'
 adrPaceTooltip = 'Status: ' + adrDataStatus + '\nSigned open-to-current move / (ADR% * historical range-development fraction). Historical range-development factor: ' + adrProgressText + '. Window: ' + sameTimeWindowText + '.\nUsable sessions: ' + str.tostring(adrPaceSampleCount) + '/' + str.tostring(adr_pace_len) + ' max (minimum ' + str.tostring(adrRequiredSamples) + '). Sample: ' + adrSpanText + '.\n' + historyDiagnostics + '\nAt the close the factor is 100%, so this remains open-to-close % move / ADR%.'
 // Expose the exact numerator and denominator used by the distance row. The source-volume
 // ratio is diagnostic only: it is NOT a price multiplier or a reason to overwrite VWAP.
 float vwapSourceVolumeRatio = rvatDailyVolume > 0 and not na(vwapNativeVolume) ? 100.0 * vwapNativeVolume / rvatDailyVolume : na
 string vwapSourceMinuteText = not na(vwapNativeBarStart) and not na(vwapNativeBarEnd) ? str.format_time(vwapNativeBarStart, 'yyyy-MM-dd HH:mm', syminfo.timezone) + '-' + str.format_time(vwapNativeBarEnd, 'HH:mm', syminfo.timezone) : '-'
 string vwapDataStatus = commonDataStatus != '' ? commonDataStatus : na(vwapNativeSession) ? 'One-minute source unavailable.' : vwapNativeSession != currentSessionStart ? 'Source belongs to another session; no substitute VWAP is published.' : not vwapNativeReady ? 'Initial/clipped source session or invalid source data; no substitute VWAP is published.' : na(vwapNativeVolume) or vwapNativeVolume <= 0 ? 'No usable one-minute volume in this session.' : na(sessionVWAP) ? 'One-minute VWAP or source timestamps failed validation.' : 'Native one-minute regular-session HLC3 VWAP; source-feed estimate.'
-string vwapDistanceTooltip = 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2 (preserved 1D path)\nStatus: ' + vwapDataStatus + '\nPrice used: ' + (na(rvatDailyClose) ? '-' : str.tostring(rvatDailyClose, '0.0000')) + '. Session VWAP used: ' + (na(sessionVWAP) ? '-' : str.tostring(sessionVWAP, '0.0000')) + '. Distance = 100 * (price / VWAP - 1): ' + f_signedPct(distanceFromVWAP, '0.0000') + '.\nSource: ' + regularTicker + '; 1 minute; HLC3; reset each regular session. Latest source minute: ' + vwapSourceMinuteText + ' exchange time; native close: ' + (na(vwapNativeClose) ? '-' : str.tostring(vwapNativeClose, '0.0000')) + '.\nSource cumulative volume: ' + f_compactNumber(vwapNativeVolume) + '; daily-feed volume: ' + f_compactNumber(rvatDailyVolume) + '; source/daily ratio: ' + (na(vwapSourceVolumeRatio) ? '-' : str.tostring(vwapSourceVolumeRatio, '0.00') + '%') + '. Different feeds can cover different trades. No residual volume is priced at the current quote.\nCompare with a Session-anchored HLC3 VWAP on the same symbol, 1-minute calculation and regular-hours session. Developing prices/volume update when TradingView supplies new data; feed delays/revisions remain possible.'
+string vwapDistanceTooltip = 'Build: OA-SWING-DATA-v3.7-2026-12-02 (preserved 1D path)\nStatus: ' + vwapDataStatus + '\nPrice used: ' + (na(rvatDailyClose) ? '-' : str.tostring(rvatDailyClose, '0.0000')) + '. Session VWAP used: ' + (na(sessionVWAP) ? '-' : str.tostring(sessionVWAP, '0.0000')) + '. Distance = 100 * (price / VWAP - 1): ' + f_signedPct(distanceFromVWAP, '0.0000') + '.\nSource: ' + regularTicker + '; 1 minute; HLC3; reset each regular session. Latest source minute: ' + vwapSourceMinuteText + ' exchange time; native close: ' + (na(vwapNativeClose) ? '-' : str.tostring(vwapNativeClose, '0.0000')) + '.\nSource cumulative volume: ' + f_compactNumber(vwapNativeVolume) + '; daily-feed volume: ' + f_compactNumber(rvatDailyVolume) + '; source/daily ratio: ' + (na(vwapSourceVolumeRatio) ? '-' : str.tostring(vwapSourceVolumeRatio, '0.00') + '%') + '. Different feeds can cover different trades. No residual volume is priced at the current quote.\nCompare with a Session-anchored HLC3 VWAP on the same symbol, 1-minute calculation and regular-hours session. Developing prices/volume update when TradingView supplies new data; feed delays/revisions remain possible.'
 string economicThroughputTooltip = 'Estimated regular-session notional = native 1-minute regular-session HLC3 VWAP * daily-feed volume. Economic Throughput = 100 * estimated notional / (current float * current price). This assumes the intraday average price represents daily-feed trades; it is not exact consolidated notional or net inflow. VWAP used: ' + (na(sessionVWAP) ? '-' : str.tostring(sessionVWAP, '0.0000')) + '. No residual volume is priced at the current quote.'
 // Higher-period risk uses actual CHART-PERIOD returns, excluding the developing
 // candle. It is not daily VaR multiplied by sqrt(days). The 1D path is untouched.
@@ -1770,7 +1784,7 @@ if barstate.islast and tfHigher
     es1Tooltip := 'Mean of worst ceil(1% × n) prior completed ' + periodTag + ' returns (NOT median); n=' + str.tostring(varSampleCount) + ', tail observations=' + str.tostring(math.max(1, int(math.ceil(0.01 * varSampleCount)))) + '. This is a small observed tail, not a dependable loss limit.'
     esTooltip := 'Mean of worst ceil(5% × n) prior completed ' + periodTag + ' returns; n=' + str.tostring(varSampleCount) + ', tail observations=' + str.tostring(math.max(1, int(math.ceil(0.05 * varSampleCount)))) + '. This is a return-tail mean, not a VaR cutoff.' 
     tailQuality := 'Completed ' + periodTag + ' returns=' + str.tostring(varSampleCount) + '; 1% expected tail observations≈' + str.tostring(varSampleCount * 0.01, '0.0') + '.'
-    stressTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nExtreme Stress = signed ' + periodTag + ' empirical return quantile - 3 * population standard deviation of the SAME completed-period sample. Current n=' + str.tostring(varSampleCount) + '; minimum=' + str.tostring(varMinimumSamples) + '. This is a descriptive severity overlay, not a conventional confidence level, Expected Shortfall or maximum possible loss.'
+    stressTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nExtreme Stress = signed ' + periodTag + ' empirical return quantile - 3 * population standard deviation of the SAME completed-period sample. Current n=' + str.tostring(varSampleCount) + '; minimum=' + str.tostring(varMinimumSamples) + '. This is a descriptive severity overlay, not a conventional confidence level, Expected Shortfall or maximum possible loss.'
 
 // Re-label the data actually used; never show a daily statistic under a weekly name.
 if tfHigher
@@ -1794,18 +1808,18 @@ if tfHigher
     participationSpanText := not na(participationOldestStart) ? str.format_time(participationOldestStart, 'yyyy-MM-dd', syminfo.timezone) + ' to ' + str.format_time(participationNewestStart, 'yyyy-MM-dd', syminfo.timezone) : 'none'
     participationVolumeSpanText := not na(participationVolumeOldestStart) ? str.format_time(participationVolumeOldestStart, 'yyyy-MM-dd', syminfo.timezone) + ' to ' + str.format_time(participationVolumeNewestStart, 'yyyy-MM-dd', syminfo.timezone) : 'none'
     adrSpanText := not na(adrOldestStart) ? str.format_time(adrOldestStart, 'yyyy-MM-dd', syminfo.timezone) + ' to ' + str.format_time(adrNewestStart, 'yyyy-MM-dd', syminfo.timezone) : 'none'
-    rvatTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nStatus: ' + rvatDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. Current selected-window volume=' + f_compactNumber(rvatToday) + '; historical same-time mean=' + f_compactNumber(rvatAverage) + '; matched full-period mean=' + f_compactNumber(rvatHistoricalFullDayAvg) + '; completion=' + completionText + '. Ratio=' + (not na(rvatRatio) ? str.tostring(rvatRatio, '0.0000') : '-') + '.\nSample n=' + str.tostring(rvatSampleCount) + '/' + str.tostring(rvat_len) + ' max; minimum=' + str.tostring(hAverageFloor) + '; dates=' + rvatSpanText + '.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
-    participationTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nStatus: ' + participationDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. Turnover=' + f_signedPct(participationIntensity, '0.00') + '. Display n=' + str.tostring(participationSampleCount) + '/' + str.tostring(participation_len) + ' max; minimum=' + str.tostring(hRankFloor) + '.\nReported-FY-float sample=' + str.tostring(participationReportedCount) + ', percentile=' + (not na(participationReportedPctile) ? str.tostring(participationReportedPctile, '0.0') : '-') + '; dates=' + participationSpanText + '. Separate volume sample=' + str.tostring(participationVolumeCount) + ', percentile=' + (not na(participationVolumePctile) ? str.tostring(participationVolumePctile, '0.0') : '-') + '; dates=' + participationVolumeSpanText + '.\nFY float is the provider\'s snapshot mapped to each historical CHART PERIOD, not an exact within-period or publication-time float history. Current float is not backfilled. A [proxy] ranks volumes consistently for the entire sample; no mixture of denominators. Small sample percentiles have coarse resolution.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
-    adrPaceTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nStatus: ' + adrDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. ' + rangeTag + '%=' + str.tostring(arp, '0.0000') + '; historical range-development factor=' + adrProgressText + '. Pace = signed chart-period open-to-current return / (' + rangeTag + '% * range-development factor). At the completed period close the factor is 1.0. This is not the candle high-low range divided by an average.\nSample n=' + str.tostring(adrPaceSampleCount) + '/' + str.tostring(adr_pace_len) + ' max; minimum=' + str.tostring(hAverageFloor) + '; dates=' + adrSpanText + '.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
+    rvatTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nStatus: ' + rvatDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. Current selected-window volume=' + f_compactNumber(rvatToday) + '; historical same-time mean=' + f_compactNumber(rvatAverage) + '; matched full-period mean=' + f_compactNumber(rvatHistoricalFullDayAvg) + '; completion=' + completionText + '. Ratio=' + (not na(rvatRatio) ? str.tostring(rvatRatio, '0.0000') : '-') + '.\nSample n=' + str.tostring(rvatSampleCount) + '/' + str.tostring(rvat_len) + ' max; minimum=' + str.tostring(hAverageFloor) + '; dates=' + rvatSpanText + '.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
+    participationTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nStatus: ' + participationDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. Turnover=' + f_signedPct(participationIntensity, '0.00') + '. Display n=' + str.tostring(participationSampleCount) + '/' + str.tostring(participation_len) + ' max; minimum=' + str.tostring(hRankFloor) + '.\nReported-FY-float sample=' + str.tostring(participationReportedCount) + ', percentile=' + (not na(participationReportedPctile) ? str.tostring(participationReportedPctile, '0.0') : '-') + '; dates=' + participationSpanText + '. Separate volume sample=' + str.tostring(participationVolumeCount) + ', percentile=' + (not na(participationVolumePctile) ? str.tostring(participationVolumePctile, '0.0') : '-') + '; dates=' + participationVolumeSpanText + '.\nFY float is the provider\'s snapshot mapped to each historical CHART PERIOD, not an exact within-period or publication-time float history. Current float is not backfilled. A [proxy] ranks volumes consistently for the entire sample; no mixture of denominators. Small sample percentiles have coarse resolution.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
+    adrPaceTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nStatus: ' + adrDataStatus + '\nChart: ' + periodTag + '; window: ' + sameTimeWindowText + '. ' + rangeTag + '%=' + str.tostring(arp, '0.0000') + '; historical range-development factor=' + adrProgressText + '. Pace = signed chart-period open-to-current return / (' + rangeTag + '% * range-development factor). At the completed period close the factor is 1.0. This is not the candle high-low range divided by an average.\nSample n=' + str.tostring(adrPaceSampleCount) + '/' + str.tostring(adr_pace_len) + ' max; minimum=' + str.tostring(hAverageFloor) + '; dates=' + adrSpanText + '.\n' + hMethod + '\n' + hSampling + '\n' + hDiagnostics
     vwapDataStatus := na(hVwapKey) ? 'Native anchored source unavailable.' : hVwapKey != hPeriodStart ? 'Wrong-period anchor; no substitute is displayed.' : not hVwapReady ? 'Initial/clipped or invalid source anchor.' : na(sessionVWAP) ? 'Native source or timestamps failed validation.' : 'Native HLC3 VWAP anchored to the chart candle, using ' + hVwapTf + ' source bars.'
-    vwapDistanceTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nStatus: ' + vwapDataStatus + '\nChart/anchor: ' + periodTag + '. Price=' + str.tostring(hPeriodClose, '0.0000') + '; period VWAP=' + (not na(sessionVWAP) ? str.tostring(sessionVWAP, '0.0000') : '-') + '; distance=100*(price/VWAP-1)=' + f_signedPct(distanceFromVWAP, '0.0000') + '.\nSource: regular hours, ' + hVwapTf + ', HLC3; reset at each ' + periodTag + ' boundary, NOT daily. Latest source bar=' + vwapSourceMinuteText + '. Source volume=' + f_compactNumber(hVwapVolume) + '; native period volume=' + f_compactNumber(hPeriodVolume) + '. No unmatched volume is priced at the latest quote.\nVWAP is a bar-source estimate, not transaction-level consolidated VWAP. Match symbol, source resolution, regular-hours session and anchor in any comparison. A manual resolution too fine to include the anchor remains unavailable rather than being silently changed.'
+    vwapDistanceTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nStatus: ' + vwapDataStatus + '\nChart/anchor: ' + periodTag + '. Price=' + str.tostring(hPeriodClose, '0.0000') + '; period VWAP=' + (not na(sessionVWAP) ? str.tostring(sessionVWAP, '0.0000') : '-') + '; distance=100*(price/VWAP-1)=' + f_signedPct(distanceFromVWAP, '0.0000') + '.\nSource: regular hours, ' + hVwapTf + ', HLC3; reset at each ' + periodTag + ' boundary, NOT daily. Latest source bar=' + vwapSourceMinuteText + '. Source volume=' + f_compactNumber(hVwapVolume) + '; native period volume=' + f_compactNumber(hPeriodVolume) + '. No unmatched volume is priced at the latest quote.\nVWAP is a bar-source estimate, not transaction-level consolidated VWAP. Match symbol, source resolution, regular-hours session and anchor in any comparison. A manual resolution too fine to include the anchor remains unavailable rather than being silently changed.'
     economicThroughputTooltip := 'Chart period ' + periodTag + ': estimated notional = anchored native period VWAP * native period volume. Throughput = 100 * estimated notional / (current float * current price). Gross transactional throughput, not net inflow. This assumes the source VWAP is representative of all period-feed trades.'
-    hProjectionTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nHigher-period seasonal SHARE projection, independent of cumulative/per-block display. Projected full-period volume = current period volume / historical cumulative completion. Current=' + f_compactNumber(hPeriodVolume) + '; completion=' + (not na(hShareCompletion) ? str.tostring(100.0 * hShareCompletion, '0.00') + '%' : '-') + '; projected=' + f_compactNumber(hProjectedVolume) + '; mean full-period volume=' + f_compactNumber(hShareAverage) + '. Buzz=100*(projected/mean-1).\nHistorical sample=' + str.tostring(hShareProjectionCount) + '/' + str.tostring(len) + ' max, minimum=' + str.tostring(hAverageFloor) + '. Current period excluded from historical average. At the period close projected equals realised volume. Conditional pace estimate, not a forecast guarantee.\n' + hMethod + '\n' + hSampling
-    hDollarProjectionTooltip := 'Build: MULTIFRAME-INTRADAY-2026-10-13-v2\nHigher-period seasonal DOLLAR projection. Estimated period notional = source HLC3 VWAP * period volume; historical values use the same construction at the history-source resolution. Current estimate=' + f_compactNumber(hCurrentDollarVolume) + '; separate dollar completion=' + (not na(hDollarCompletion) ? str.tostring(100.0 * hDollarCompletion, '0.00') + '%' : '-') + '; projected=' + f_compactNumber(hProjectedDollarVolume) + '; mean full-period estimated notional=' + f_compactNumber(hDollarAverage) + '.\nHistorical sample=' + str.tostring(hDollarProjectionCount) + '/' + str.tostring(dollar_vol_len) + ' max, minimum=' + str.tostring(hAverageFloor) + '. Current period excluded. Estimate, not exact transaction-level dollar volume or a forecast guarantee.\n' + hSampling
+    hProjectionTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nHigher-period seasonal SHARE projection, independent of cumulative/per-block display. Projected full-period volume = current period volume / historical cumulative completion. Current=' + f_compactNumber(hPeriodVolume) + '; completion=' + (not na(hShareCompletion) ? str.tostring(100.0 * hShareCompletion, '0.00') + '%' : '-') + '; projected=' + f_compactNumber(hProjectedVolume) + '; mean full-period volume=' + f_compactNumber(hShareAverage) + '. Buzz=100*(projected/mean-1).\nHistorical sample=' + str.tostring(hShareProjectionCount) + '/' + str.tostring(len) + ' max, minimum=' + str.tostring(hAverageFloor) + '. Current period excluded from historical average. At the period close projected equals realised volume. Conditional pace estimate, not a forecast guarantee.\n' + hMethod + '\n' + hSampling
+    hDollarProjectionTooltip := 'Build: OA-SWING-DATA-v3.7-2026-12-02\nHigher-period seasonal DOLLAR projection. Estimated period notional = source HLC3 VWAP * period volume; historical values use the same construction at the history-source resolution. Current estimate=' + f_compactNumber(hCurrentDollarVolume) + '; separate dollar completion=' + (not na(hDollarCompletion) ? str.tostring(100.0 * hDollarCompletion, '0.00') + '%' : '-') + '; projected=' + f_compactNumber(hProjectedDollarVolume) + '; mean full-period estimated notional=' + f_compactNumber(hDollarAverage) + '.\nHistorical sample=' + str.tostring(hDollarProjectionCount) + '/' + str.tostring(dollar_vol_len) + ' max, minimum=' + str.tostring(hAverageFloor) + '. Current period excluded. Estimate, not exact transaction-level dollar volume or a forecast guarantee.\n' + hSampling
 
 // Below 1D, say plainly which data the table is showing.
 if tfIntraday
-    string iMirrorNote = 'Intraday chart (' + timeframe.period + '): showing the live 1D-chart reading; intraday candles are not used as observations.\n'
+    string iMirrorNote = 'Intraday chart (' + timeframe.period + '): current daily-session snapshot. Same-time observations are prior daily sessions, not chart candles. Live values can change with incoming data; this table is not a historical backtest series.\n'
     rvatTooltip := iMirrorNote + rvatTooltip
     participationTooltip := iMirrorNote + participationTooltip
     adrPaceTooltip := iMirrorNote + adrPaceTooltip
@@ -1834,6 +1848,8 @@ if(avgDaVol >= 1000000000)
 // 3) Average Daily $ Vol
 // Below 1D, Market Cap fallback and Float % use the daily close, as on the 1D chart.
 closeDa = request.security(s, tfIntraday ? 'D' : tf, close)
+if tfIntraday and barstate.islast
+    closeDa := iDayClose
 dolVol = vol * close // Dollar volume for current bar
 dolVolMA = ta.sma(dolVol[1], dollar_vol_len) // Dollar volume MA with separate length parameter
 advdolDa = request.security(s, tf, dolVolMA)
@@ -1919,9 +1935,9 @@ if tfHigher
     volBuzz := not na(hShareAverage) and hShareAverage > 0 and not na(hProjectedVolume) ? 100.0 * (hProjectedVolume / hShareAverage - 1.0) : na
     dolVolBuzz := not na(hDollarAverage) and hDollarAverage > 0 and not na(hProjectedDollarVolume) ? 100.0 * (hProjectedDollarVolume / hDollarAverage - 1.0) : na
     relVol := not na(hShareAverage) and hShareAverage > 0 ? 100.0 * hPeriodVolume / hShareAverage : na
-// Below 1D, the volume rows use the 1D chart's daily bar and daily averages. The 1D linear
-// projection equations above are kept exactly; only their inputs come from the daily bar.
-if tfIntraday
+// Below 1D, the volume rows use the 1D chart's daily bar and daily averages. Daily seasonal
+// projection formulas use the same seasonal completion profiles as the daily bar.
+if tfIntraday and barstate.islast
     // Daily mirror: same daily same-time seasonal numerator and completion profile.
     // No chart-clock extrapolation (an hourly bar is not an independent daily session).
     float iVolumeProjected = rvatSessionComplete ? iDayVolume : forecastClockReady and not na(projectionShareCompletion) and projectionShareCompletion > 0 ? iDayVolume / projectionShareCompletion : na
@@ -1957,13 +1973,15 @@ int n126 = math.min(bar_index, 126)
 int n189 = math.min(bar_index, 189)
 int n252 = math.min(bar_index, 252)
 closeDa := request.security(syminfo.tickerid, tfHigher ? timeframe.period : 'D', close)
+if tfIntraday and barstate.islast
+    closeDa := iDayClose
 float spxCloseDa = request.security('SP:SPX', tfHigher ? timeframe.period : 'D', close)
 float perfStock = 0.4 * (closeDa / closeDa[n63]) + 0.2 * (closeDa / closeDa[n126]) + 0.2 * (closeDa / closeDa[n189]) + 0.2 * (closeDa / closeDa[n252])
 float perfIndex = 0.4 * (spxCloseDa / spxCloseDa[n63]) + 0.2 * (spxCloseDa / spxCloseDa[n126]) + 0.2 * (spxCloseDa / spxCloseDa[n189]) + 0.2 * (spxCloseDa / spxCloseDa[n252])
 float totalRsScore = not na(perfIndex) and perfIndex > 0 ? 100.0 * perfStock / perfIndex : na
 float curveRsPerf = request.seed('seed_fred6725_rs_rating', 'RSRATING', close)
 float totalRsRating = f_rsCalibrated(totalRsScore, curveRsPerf)
-if tfIntraday
+if tfIntraday and barstate.islast
     // Carry exact daily metrics onto lower timeframes; no intraday horizons.
     totalRsScore := iRsScore
     totalRsRating := iRsRating
@@ -1972,7 +1990,8 @@ string rsRatingTooltip = tfHigher ? 'Weighted relative-strength RATIO versus SPX
 volDa        = request.security(s, 'D', volume)
 // Liquidity cap is DAILY, including on weekly/monthly charts; use only
 // completed regular-session daily volumes in the reference average.
-float dailyADV = request.security(regularTicker, 'D', ta.sma(volume[1], len), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+// This expression already excludes today; intraday lookahead exposes that known average promptly.
+float dailyADV = request.security(regularTicker, 'D', ta.sma(volume[1], len), gaps=barmerge.gaps_off, lookahead=tfIntraday ? barmerge.lookahead_on : barmerge.lookahead_off, ignore_invalid_symbol=true)
 liquidityCap = not na(dailyADV) ? dailyADV * 0.01 : na
 float daysToLiquidate = position_shares > 0 and not na(dailyADV) and dailyADV > 0 ? position_shares / (dailyADV * max_adv_participation_pct / 100.0) : na
 // 12) Up/Down Volume Ratio
@@ -1981,7 +2000,7 @@ dnVol =         close < close[1] ? volume : 0
 sumUp =         math.sum(upVol, 50)
 sumDn =         math.sum(dnVol, 50)
 upDnVolRatio = sumDn > 0 ? sumUp / sumDn : na
-if tfIntraday
+if tfIntraday and barstate.islast
     upDnVolRatio := iUpDnVolRatio
 // 13) Distance% From 52 Week High/Low
 fiftyTwoWeekHigh = request.security(syminfo.tickerid, 'W', ta.highest(high,52)) // 52-week high
@@ -2037,7 +2056,7 @@ if barstate.islast
         tableRow += 1
     // Title and selected chart period/preset echo OA ADR Extension's blue heading.
     string tableHeaderStatus = periodTag + ' · ' + tablePreset
-    table.cell(t, 0, tableRow, 'OA SWING DATA', text_color=color.white, bgcolor=header_col, text_size=size_tbl, text_halign=text.align_center, text_formatting=text.format_bold, tooltip='OutsizedAlpha Swing Data, built on the open-source jfsrev indicator. This is the same audited calculation engine as v6.5.')
+    table.cell(t, 0, tableRow, 'OA SWING DATA', text_color=color.white, bgcolor=header_col, text_size=size_tbl, text_halign=text.align_center, text_formatting=text.format_bold, tooltip='OutsizedAlpha Swing Data v3.7, built on the open-source jfsrev indicator. Corrected daily snapshots, RVOL history allocation and per-block volume feed reconciliation. Risk definitions and publication floors retained.')
     table.cell(t, 1, tableRow, tableHeaderStatus, text_color=color.white, bgcolor=header_col, text_size=size_tbl, text_halign=text.align_center, text_formatting=text.format_bold, tooltip='Chart-period interpretation and current table preset. Custom permits individual row toggles. Compact and Full Research use preset row selections.')
     tableRow += 1
     string standardRiskSuffix = in_percent ? '%' : ''

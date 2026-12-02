@@ -1,14 +1,56 @@
 # Validation and release acceptance
 
-**Status:** Current repository source is v6.6. The user reported Swing Data v6.5 working in TradingView (including ES1 and ES5) and approved the v6.6 visual-table changes. That is user-reported acceptance, **not** an independently witnessed native compile or exhaustive cross-feed accuracy test.
+**Status:** Current repository source is **v6.7**, build `OUTSIZEDALPHA-SWING-DATA-v3.7`. The intraday repair was validated on **2 December 2026** using native TradingView compilation/runtime and independent code review. The repository preserves its eight-line MPL/attribution header above the exact delivered calculation body.
 
 **No claims of automated end-to-end signal validation, feed parity, cross-venue numerical accuracy or investment performance are made.**
 
+## Observed v6.7 checks
+
+The delivered calculation body is 2,189 lines with SHA-256 `bc5b7603d0f4db77887ebed93f4b0e0f3b21615443a19891c7d59a41454860b6`. Excluding the repository's eight comment-only licence/attribution lines reproduces that body exactly. Runtime diagnostics used temporary instrumented copies; no diagnostic plots are included in the released source.
+
+| Check | Observed result |
+| --- | --- |
+| Final delivered body, native Pine compiler | **0 errors, 0 warnings** |
+| Independent source review | Full original, primary fix and final Per-block follow-up reviewed; no blocking defects |
+| Controlled duplicate-request budget, GOOG 1h | Original two-bar allocation produced **0/40** valid historical sessions; equal 100,000-bar allocations produced **40/40** |
+| Original eight-element request tuple, APP; sparse ONT source | Failure/repair reproduced on APP; ONT supplied **40/40** valid sessions with sparse trading intervals accepted |
+| ONT 1h, cumulative mode | Daily engine aligned; RVOL **n=21**, participation **n=252**, affected basic session readings populated |
+| GOOG 1h and 1m with five-minute historical sampling | RVOL **n=21** and participation **n=252** populated |
+| ONT 1h with one-minute historical sampling | RVOL and participation populated |
+| APP 1h, participation lookback 756 | RVOL **n=21**, participation **n=756**, no missing historical intrabar days or cumulative-volume mismatches |
+| Deliberately unavailable historical engine | Basic session readings remained available; historical RVOL and participation correctly unavailable |
+| Final Per-block follow-up, GOOG 1h | Finite **0.632870x** RVOL with **21** matched sessions |
+| Exact 65-minute engine, final body, APP and lookback 756 | Engine/context **3,900 seconds**, last-bar flag **1**, RVOL **n=21**, participation **n=756**, aligned engine and no missing days or volume mismatches |
+| Original/repaired-candidate GOOG 1D, 1W and 1M | Six full-script executions succeeded; stable range, VaR, ES1 and historical sample counts matched exactly |
+| Weekly source reconciliation | Two additional executions confirmed turnover matched each supplied native volume snapshot with zero arithmetic error |
+
+### Exact 65-minute test and its limit
+
+The connector rejects a 65-minute carrier-chart interval. An instrumented copy removed only the table renderer, set `indicator(timeframe='65', timeframe_gaps=false)`, and exposed diagnostic plots. A 4h carrier exposed the latest intrinsic 65-minute bar; both the engine's main timeframe and context returned 3,900 seconds and its last-bar flag was 1. This validates the **actual 65-minute calculation engine**, not the rendered 65-minute chart UI.
+
+At that final APP snapshot, cumulative RVOL difference was **−67.3199115%**, float turnover **0.6372911%**, day-range position **27.3125%**, directional efficiency **−51.3125%**, and VWAP distance **−0.2886034%**. These are timestamp-dependent diagnostic readings, not fixed acceptance targets for a later live run.
+
+### Daily, weekly and monthly regression limits
+
+| Stable output | 1D | 1W | 1M |
+| --- | ---: | ---: | ---: |
+| ADR/range % | 3.7178852488 | 7.4402298431 | 16.2575519709 |
+| Selected VaR % | −5.0704739414 | −9.8442309541 | −17.6461736974 |
+| ES1 % | −8.0900642803 | −10.7955969057 | −18.0116327899 |
+| RVOL sample | 21 | 21 | 21 |
+| Participation sample | 252 | 252 | 152 |
+
+Independent weekly requests supplied different native volume snapshots (approximately **86.72 million** and **131.47 million** shares); the discrepancy reversed between original and repaired versions on a second paired run. Requested volume equalled native chart volume in each run, and float turnover equalled `100 × volume / float` exactly. These checks establish unchanged arithmetic for the supplied data, not numerical equality of volume-sensitive readings across differing feed snapshots.
+
+The D/W/M paired runs preceded the final optional Per-block follow-up. That follow-up was independently reviewed and natively exercised; it preserves cumulative-mode calculations and is algebraically equivalent at the close for valid source arrays. The exact final body also passed the 65-minute test above.
+
+The supplied screenshots used an indicative feed. Feed entitlements, subscription history limits, sparse source data and developing bars still affect availability and current values. No saved TradingView indicator was updated or published during these tests.
+
 ## Native Pine acceptance checklist
 
-These are procedures to run **inside TradingView**, not tests already certified as passing.
+The observed checks above do not certify every procedure below. This broader checklist remains for **manual TradingView acceptance**, especially rendered table controls, additional venues and boundary cases.
 
-- [ ] Paste the complete `OutsizedAlpha_Swing_Data_v6_6_ADR_Styled_Table.pine` source and **compile**. Capture exact errors if any.
+- [ ] Paste the complete `OutsizedAlpha_Swing_Data_v6_7_Intraday_Fix.pine` source and **compile**. Capture exact errors if any.
 - [ ] Check 1D US equity with a long history, standard candles, regular session; inspect Market Cap, Float %, Float Turnover, ADR%, ATR%, VaR, VaR 5%, ES 1%, ES 5%, RVOL@Time and VWAP%.
 - [ ] Ensure **Table Preset → Custom** makes each corresponding Display tick box change only its own row; no blank gaps.
 - [ ] Check **Compact** yields its fixed 15-row content and greys out row controls. Check **Full Research** yields all 40 rows and disables individual controls.
