@@ -4,7 +4,7 @@
 
 This public repository contains the OutsizedAlpha-expanded derivative of **[jfsrev's original, open-source Swing Data indicator](https://www.tradingview.com/script/uloAa2EI-Swing-Data-ADR-RVol-PVol-Float-Avg-Vol/)**. The upstream author deserves primary credit for the initial dashboard concept and code. OutsizedAlpha's subsequent version includes redesigned risk and volume calculations, several new diagnostics, and a compact/custom/full table system.
 
-[**Download Pine source**](./OutsizedAlpha_Swing_Data_v6_6_ADR_Styled_Table.pine) · [**Methodology**](./docs/METHODOLOGY.md) · [**Validation checklist**](./docs/VALIDATION.md) · [**Contributors and attribution**](./ATTRIBUTION.md) · [**Changelog**](./CHANGELOG.md) · [**MPL-2.0 licence**](./LICENSE)
+[**Download Pine source**](./OutsizedAlpha_Swing_Data_v6_7_Intraday_Fix.pine) · [**Methodology**](./docs/METHODOLOGY.md) · [**Validation results and checklist**](./docs/VALIDATION.md) · [**Contributors and attribution**](./ATTRIBUTION.md) · [**Changelog**](./CHANGELOG.md) · [**MPL-2.0 licence**](./LICENSE)
 
 > **Research tool, not order flow or investment advice.** Some measures are descriptive proxies, not evidence of institutional buying or selling. Inputs, data coverage, feed conventions, chart timeframe, and available intrabars all affect results. The source has not been independently certified against the native TradingView compiler and live market feeds for every timeframe.
 
@@ -16,14 +16,22 @@ This public repository contains the OutsizedAlpha-expanded derivative of **[jfsr
 
 ## Getting started
 
-1. Open the [complete Pine Script source](./OutsizedAlpha_Swing_Data_v6_6_ADR_Styled_Table.pine) and copy all of it.
+1. Open the [complete Pine Script source](./OutsizedAlpha_Swing_Data_v6_7_Intraday_Fix.pine) and copy all of it.
 2. In [TradingView](https://www.tradingview.com/), open a chart and select **Pine Editor → Create new indicator**.
 3. Replace the editor contents, save, and select **Add to chart**.
 4. Use **Settings → Inputs → Table Preset → Custom** (the default). Under **Display**, tick precisely the metrics you want.
 5. Select your **Table Position** from all nine chart anchors, and **Table Text Size** from Tiny, Small, Normal, Large or Extra Large.
 6. Check the metric tooltips for actual sample sizes, data-source assumptions and eligibility; a dash means a reading is unavailable, not necessarily zero.
 
-**Version in this repository:** v6.6 (source build `OUTSIZEDALPHA-SWING-DATA-v3.6`). It contains **40 selectable table metrics**. The original chart overlay has no trade execution or position management.
+**Version in this repository:** v6.7 (source build `OUTSIZEDALPHA-SWING-DATA-v3.7`). It contains **40 selectable table metrics**. The original chart overlay has no trade execution or position management.
+
+## Intraday repair — v6.7
+
+This release fixes missing daily-table readings on lower chart timeframes, including cumulative **Relative Volume at Time** that previously appeared only near the session close. Both copies of the historical intrabar request now use the same 100,000-bar allocation, and the intraday table receives aligned current daily snapshots. Basic session readings such as float turnover, day-range position, directional efficiency and VWAP distance use their own valid inputs even when historical samples are unavailable.
+
+The optional Per-block RVOL mode also reconciles its current block to the daily volume total on a consistent feed basis. The repair retains the table styling, all input controls, completed-return risk samples and minimum history requirements. There is no market-cap threshold in the repaired calculation path.
+
+The delivered calculation body compiled in TradingView with **zero errors and zero warnings**. Native checks covered ONT, APP and GOOG intraday, an actual 65-minute calculation context, and daily/weekly/monthly regressions. See [validation results and their limits](./docs/VALIDATION.md). These are developing current-table values; unshifted daily snapshots must not be reused as historical strategy signals.
 
 ## Table behaviour — important
 
@@ -33,7 +41,7 @@ This public repository contains the OutsizedAlpha-expanded derivative of **[jfsr
 | **Compact** | Fixed 15-row overview modelled on the original dashboard | Disabled while selected |
 | **Full Research** | All 40 metric rows | Disabled while selected |
 
-**To show a newly enabled metric, select Custom.** A previously saved TradingView chart instance may retain Compact from an older version, even though v6.6 defaults to Custom. Full Research may exceed the available chart height; choose Small/Tiny text or a selective Custom layout.
+**To show a newly enabled metric, select Custom.** A previously saved TradingView chart instance may retain Compact from an older version, even though v6.7 defaults to Custom. Full Research may exceed the available chart height; choose Small/Tiny text or a selective Custom layout.
 
 Available anchor positions: **Top Left / Top Centre / Top Right; Middle Left / Middle Centre / Middle Right; Bottom Left / Bottom Centre / Bottom Right.** These are Pine table anchors, not freely draggable table coordinates.
 
@@ -41,7 +49,7 @@ The panel also supports left/right text alignment, background and text colours, 
 
 ## ADR Extension-inspired table styling (v6.6)
 
-The Swing Data table now matches the visual language of the [OutsizedAlpha ADR / MA Extension](https://github.com/OutsizedAlpha/dynamic-standard-deviation-based-multiple-extension-from-moving-average-Tradingview-Indicator). The **calculation engine and the 40 metric switches are unchanged**.
+The Swing Data table matches the visual language of the [OutsizedAlpha ADR / MA Extension](https://github.com/OutsizedAlpha/dynamic-standard-deviation-based-multiple-extension-from-moving-average-Tradingview-Indicator). The v6.6 restyle introduced this palette without changing calculations or the 40 metric switches. v6.7 retains its styling and controls.
 
 | Element | Default | Effect |
 | --- | --- | --- |
@@ -143,11 +151,11 @@ These figures are empirical descriptions, not price targets, guaranteed worst lo
 
 ## Testing and reproducibility
 
-The source is published as the completed **v6.3** snapshot, with only a comment-only MPL/attribution header added for the repository. **No executable formulas, engine fields, alerts or settings were modified in this publication step.**
+The v6.7 repair was validated using the native TradingView compiler and runtime, controlled original-versus-fixed source probes, and independent code review. The repository source retains the MPL/attribution header above the exact validated calculation body. Earlier release history remains in [CHANGELOG.md](./CHANGELOG.md).
 
-The user previously reported the v6.2 engine running in TradingView; v6.3 added Custom-default table controls and explanatory tooltips. That does **not** establish native compilation or parity across all markets/timeframes.
+[Validation results](./docs/VALIDATION.md) distinguish observed checks from the remaining manual acceptance checklist. The exact 65-minute calculation engine was tested through an instrumented script because the connector does not directly accept a 65-minute carrier chart; this was not a rendered 65-minute UI inspection. Weekly volume snapshots varied between calls, so the regression does not claim identical volume-sensitive readings across different upstream inputs.
 
-Before relying on live values, complete the [manual acceptance checklist](./docs/VALIDATION.md): compile in native TradingView, check 1D against intraday mirror, compare higher-timeframe behaviour, test table presets/toggles, check missing-float instruments and inspect the tooltip `n`/source diagnostics. This repository does not contain a CI pipeline or a verified native TradingView integration test.
+This repository does not contain a CI pipeline or an automated TradingView end-to-end test suite. Table controls, additional venues, missing-float instruments and other boundary cases remain in the manual checklist; inspect the tooltip `n` and source diagnostics when using a new feed or symbol.
 
 Bug reports should include symbol, exchange, session, timeframe, settings, the complete Pine error and, for numeric discrepancies, a small OHLCV reproduction. See [CONTRIBUTING.md](./CONTRIBUTING.md).
 

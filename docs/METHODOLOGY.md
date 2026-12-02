@@ -1,6 +1,6 @@
 # Methodology and calculation boundaries
 
-This document explains the **v6.6 implementation**, not an independent certification of values from TradingView's realtime feed. The [canonical source](../OutsizedAlpha_Swing_Data_v6_6_ADR_Styled_Table.pine) is authoritative where exact branching and availability rules matter.
+This document explains the **v6.7 implementation**, not an independent certification of values from TradingView's realtime feed. The [canonical source](../OutsizedAlpha_Swing_Data_v6_7_Intraday_Fix.pine) is authoritative where exact branching and availability rules matter.
 
 > **Presentation-only v6.6 update:** the optional table now uses a blue header, slate-grey cells, white text and configurable green/red/yellow highlights. These appearance options do **not** change any mathematical metric definition in this document.
 
@@ -15,6 +15,14 @@ This document explains the **v6.6 implementation**, not an independent certifica
 Daily regular-hours bounds and historical source availability are validated. Different providers and plan entitlements can return different histories. The current bar can update as volume/price arrive; historical risk thresholds specifically use **prior completed** returns.
 
 Data windows are based on **chart periods** and TradingView's available history, not calendar-date arithmetic.
+
+### Current daily snapshots on intraday charts
+
+Below 1D, the daily-statistics, regular-session OHLCV and daily-engine requests use a consistent current-snapshot merge policy. Their unshifted daily requests use `barmerge.lookahead_on` only for the intraday path; daily and higher chart paths retain `barmerge.lookahead_off`. The affected intraday overrides are restricted to the last-bar table. This lets the current table show the developing daily session before its closing bar merges.
+
+These snapshots can change as the current session develops. They are not historical non-repainting signals, and the unshifted requests must not be reused for historical strategy entries or backtests. Historical VaR and Expected Shortfall continue to use prior completed returns.
+
+Basic session metrics require valid current-session inputs rather than a complete historical calculation object. Historical RVOL, participation ranks and projections still require a matching daily engine and sufficient eligible history. Missing historical coverage therefore does not automatically blank valid current-session float turnover, range position, directional efficiency or VWAP distance.
 
 ## Market capitalisation, float and turnover
 
@@ -94,6 +102,18 @@ The default UI can display **Difference (+/−%)** = `100 × (multiple−1)`, **
 
 Per-block mode instead compares the current block with historically matched blocks. A developing source bar may be time-weighted as an approximation. Source cumulative-volume validation, incomplete first-session exclusion, missing-session tests and eligible-sample counts are intended to prevent mixing broken historical denominators with current volume.
 
+In the daily and intraday-mirror engines, the developing block is reconciled to the daily feed using:
+
+```text
+Current block estimate = daily cumulative volume
+                         × (raw intraday cumulative volume − raw intraday volume before block)
+                         / raw intraday cumulative volume
+```
+
+Both terms in the block fraction come from the same intraday source. This avoids assigning the difference between daily-feed and intraday-feed totals to the latest block. Existing source validation, a positive denominator and the first-block shortcut still apply. For valid arrays the expression is algebraically equivalent to the previous proportional reconciliation at the session close.
+
+Both identical `request.security_lower_tf()` source requests now use `calc_bars_count=100000`. Controlled native tests showed that the earlier two-bar allocation on one copy also truncated the nested daily engine's history. At the close, cumulative mode can use confirmed full-day totals, which explains why the earlier version could recover only then. This repair has no company-size condition.
+
 The **21-valid-session** default daily minimum applies to the same-time average. Sample lengths can be shorter than the requested target because of intrabar history budget, feed limitations or other rejected sessions.
 
 ## Volume projections and activity
@@ -161,4 +181,4 @@ Higher timeframes display an *unranked weighted relative-performance ratio*, typ
 - **Intraday feeds:** Sampling bars, opening/closing-auction handling, regular-hours sessions, and subscription intrabar limits can change numerical results.
 - **Pine execution:** `request.security`, `request.security_lower_tf`, `request.financial` and `request.seed` have platform-specific contexts and request limits.
 - **Sample quality:** Visible `n` shows observations passing the available checks, not their statistical representativeness.
-- **Unverified:** The source is not accompanied by a successful native-compiler or cross-feed parity certificate. See [VALIDATION.md](./VALIDATION.md).
+- **Validation scope:** The v6.7 calculation body passed native compilation and the targeted runtime checks recorded in [VALIDATION.md](./VALIDATION.md). These checks do not establish exhaustive cross-feed parity or complete rendered-UI acceptance.
